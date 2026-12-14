@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+repo-xray-report.html
+REPO_MAP.md
+.DS_Store
