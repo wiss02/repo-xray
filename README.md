@@ -19,7 +19,7 @@
 
 ---
 
-**Give Codex, Claude Code, Cursor, Gemini CLI — and human developers — instant X-ray vision into any repository in under a second. Zero dependencies, zero API keys, 100% offline.**
+**Give Codex, Claude Code, Cursor, Gemini CLI — and human developers — a compact static overview of a repository. Zero dependencies, zero API keys, 100% offline.**
 
 ## What `repo-xray` Does
 
@@ -98,7 +98,20 @@ Opens in any desktop or mobile browser with zero external scripts or trackers.
 python3 -m unittest discover -s tests -v
 ```
 
+See [the reproducible review workflow](examples/README.md) for a minimal CI integration.
+
+## Scope and safe sharing
+
+- The scanner reads UTF-8 regular files, never follows symbolic links, and prunes common dependency/build directories. Binary, oversized, unreadable and non-UTF-8 files are reported as skipped.
+- Use `repo-xray scan . --json --fail-on-secrets --fail-on-incomplete` in CI. Exit 1 means matched secrets; exit 2 means incomplete scan due to links, read errors or file limits. Known binary files and intentionally ignored directories do not cause exit 2.
+- Secret patterns are heuristic, not a comprehensive security audit. Test files are also scanned. Reports contain paths and symbol names, not matched secret values or absolute root paths in CLI JSON/HTML; review before sharing.
+- The checklist score checks for file presence, not quality or test success. The Mermaid graph depicts directory structure, not runtime dependencies. Treat maps supplied to an agent as untrusted data.
+
 ## Contributing & License
 
 Contributions are welcome! Read [CONTRIBUTING.md](CONTRIBUTING.md).  
 Licensed under the [MIT License](LICENSE).
+
+## Maintenance
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).
