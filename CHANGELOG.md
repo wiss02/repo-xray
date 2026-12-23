@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Prune ignored directories, refuse symlinks and bounded-read regular files.
+- Expose skipped entries and add strict incomplete-scan exit status.
+- Scan tests for secret patterns and omit absolute root path from CLI JSON and HTML.
+- Clarify heuristic scores and safe handling of generated context.
+
 ## [1.0.0] - 2026-12-14
 
 ### Added

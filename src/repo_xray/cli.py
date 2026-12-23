@@ -15,12 +15,15 @@ from .renderers import render_html_dashboard, render_repo_map_markdown
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    report = scan_repository(Path(args.path))
+    report = scan_repository(Path(args.path), max_file_bytes=args.max_file_bytes)
+    incomplete = any(report.skipped.get(k, 0) for k in ("unreadable", "oversize", "non_utf8", "symlink", "non_regular"))
+    exit_code = 1 if args.fail_on_secrets and report.secrets else (2 if args.fail_on_incomplete and incomplete else 0)
     if args.json:
         payload = asdict(report)
         payload.pop("files", None)
+        payload.pop("root_path", None)
         print(json.dumps(payload, indent=2, ensure_ascii=False))
-        return 1 if (args.fail_on_secrets and report.secrets) else 0
+        return exit_code
 
     print(f"repo-xray scan: {report.root_name}")
     print(f"  Files: {report.total_files} | Lines: {report.total_lines:,} | Health: {report.health_score}/100")
@@ -48,7 +51,9 @@ def cmd_scan(args: argparse.Namespace) -> int:
     else:
         print("\nSecurity: 0 hardcoded secrets detected.")
 
-    return 1 if (args.fail_on_secrets and report.secrets) else 0
+    if report.skipped:
+        print("\nSkipped: " + ", ".join(f"{k}={v}" for k, v in report.skipped.items()))
+    return exit_code
 
 
 def cmd_map(args: argparse.Namespace) -> int:
@@ -84,6 +89,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("path", nargs="?", default=".", help="Path to repository (default: current directory)")
     p_scan.add_argument("--json", action="store_true", help="Output scan report as JSON")
     p_scan.add_argument("--fail-on-secrets", action="store_true", help="Exit with code 1 if hardcoded secrets are found")
+    p_scan.add_argument("--max-file-bytes", type=int, default=1_500_000, help="Maximum bytes read per file")
+    p_scan.add_argument("--fail-on-incomplete", action="store_true", help="Exit 2 if potentially inspectable files were skipped")
     p_scan.set_defaults(func=cmd_scan)
 
     p_map = sub.add_parser("map", help="Generate a token-efficient REPO_MAP.md + Mermaid graph for Codex/AI agents")
@@ -105,7 +112,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.func(args)
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

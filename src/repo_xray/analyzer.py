@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -146,6 +147,7 @@ class RepoReport:
     largest_files: List[FileInsight]
     files: List[FileInsight]
     secrets: List[SecretFinding]
+    skipped: Dict[str, int] = field(default_factory=dict)
 
 
 def _extract_python_symbols(text: str) -> List[str]:
@@ -183,6 +185,9 @@ def scan_repository(target: Path, max_file_bytes: int = 1_500_000) -> RepoReport
     if not root.is_dir():
         raise FileNotFoundError(f"Directory not found: {root}")
 
+    if max_file_bytes <= 0:
+        raise ValueError("max_file_bytes must be positive")
+    skipped: Counter[str] = Counter()
     file_insights: List[FileInsight] = []
     lang_files: Counter[str] = Counter()
     lang_lines: Counter[str] = Counter()
@@ -198,12 +203,32 @@ def scan_repository(target: Path, max_file_bytes: int = 1_500_000) -> RepoReport
     total_lines = 0
     total_bytes = 0
 
-    for path in sorted(root.rglob("*")):
+    def walk_error(_error: OSError) -> None:
+        skipped["unreadable"] += 1
+
+    def walk_files():
+        for directory, dirs, names in os.walk(root, followlinks=False, onerror=walk_error):
+            base = Path(directory)
+            kept = []
+            for name in sorted(dirs):
+                if name in SKIP_DIRS:
+                    skipped["ignored_directory"] += 1
+                elif (base / name).is_symlink():
+                    skipped["symlink"] += 1
+                else:
+                    kept.append(name)
+            dirs[:] = kept
+            for name in sorted(names):
+                yield base / name
+
+    for path in walk_files():
+        if path.is_symlink():
+            skipped["symlink"] += 1
+            continue
         if not path.is_file():
+            skipped["non_regular"] += 1
             continue
         rel_parts = path.relative_to(root).parts
-        if any(part in SKIP_DIRS for part in rel_parts[:-1]):
-            continue
 
         rel_str = "/".join(rel_parts)
         lower_name = path.name.lower()
@@ -225,19 +250,34 @@ def scan_repository(target: Path, max_file_bytes: int = 1_500_000) -> RepoReport
             manifests.append(f"{rel_str} ({MANIFEST_FILES[path.name]})")
 
         if path.suffix.lower() in BINARY_EXTENSIONS:
+            skipped["binary"] += 1
             continue
 
         try:
             size = path.stat().st_size
         except OSError:
+            skipped["unreadable"] += 1
             continue
 
         if size > max_file_bytes:
+            skipped["oversize"] += 1
             continue
 
         try:
-            text = path.read_text(encoding="utf-8", errors="ignore")
+            with path.open("rb") as stream:
+                raw = stream.read(max_file_bytes + 1)
+            if len(raw) > max_file_bytes:
+                skipped["oversize"] += 1
+                continue
+            if b"\x00" in raw:
+                skipped["binary"] += 1
+                continue
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            skipped["non_utf8"] += 1
+            continue
         except OSError:
+            skipped["unreadable"] += 1
             continue
 
         lines = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
@@ -263,13 +303,11 @@ def scan_repository(target: Path, max_file_bytes: int = 1_500_000) -> RepoReport
             )
         )
 
-        # Secret scan (skip test fixtures that intentionally test secret scanners)
-        is_test_file = "test" in lower_name or any(p.lower() in {"test", "tests"} for p in rel_parts[:-1])
-        if not is_test_file:
-            for idx, raw_line in enumerate(text.splitlines(), start=1):
-                for kind, pat in SECRET_PATTERNS:
-                    if pat.search(raw_line):
-                        secrets.append(SecretFinding(kind=kind, file=rel_str, line=idx))
+        # Test files can also leak real secrets. Fixtures must use simulated values.
+        for idx, raw_line in enumerate(text.splitlines(), start=1):
+            for kind, pat in SECRET_PATTERNS:
+                if pat.search(raw_line):
+                    secrets.append(SecretFinding(kind=kind, file=rel_str, line=idx))
 
     languages: Dict[str, Dict[str, int]] = {}
     for lang, loc in lang_lines.most_common():
@@ -309,4 +347,5 @@ def scan_repository(target: Path, max_file_bytes: int = 1_500_000) -> RepoReport
         largest_files=largest,
         files=file_insights,
         secrets=secrets,
+        skipped=dict(sorted(skipped.items())),
     )

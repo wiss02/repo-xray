@@ -33,3 +33,7 @@ PYTHONPATH=src python3 -m repo_xray scan /ruta/a/tu-repo
 ## Licencia
 
 Distribuido bajo licencia [MIT](LICENSE).
+
+## Alcance y seguridad
+
+El análisis es heurístico, solo lee archivos UTF-8 regulares y no sigue enlaces simbólicos. Los archivos omitidos se contabilizan; usa `scan . --fail-on-secrets --fail-on-incomplete` para una puerta CI más estricta. Revisa los informes antes de compartirlos; la puntuación no certifica seguridad ni calidad.
